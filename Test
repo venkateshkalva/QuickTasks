@@ -6,23 +6,18 @@ int? currentClaimantid =
         ? claimantId
         : null;
 
-string currentPlaintiffType =
-    TempData.Peek("currentPlaintiffType") as string;
-
 if (!string.IsNullOrWhiteSpace(ReleaseEmailObj?.EmailID))
 {
     string email = ReleaseEmailObj.EmailID.Trim();
 
-    bool emailExists;
+    bool emailExists = false;
 
     if (repid > 0)
     {
-        // MINOR INDIVIDUAL / BUSINESS / TRUST
-        //
-        // Allow same email across different claimants.
-        // Block duplicate email for different representatives
-        // within the SAME claimant.
-        // Allow resend to the current representative.
+        // Minor, Business, Trust
+        // Check only other representatives of the SAME claimant.
+        // Allow the same email across different claimants.
+        // Allow resends to the current representative.
 
         emailExists = PlaintiffPageModelDS.SignatureDetails.Any(x =>
 
@@ -41,31 +36,11 @@ if (!string.IsNullOrWhiteSpace(ReleaseEmailObj?.EmailID))
                 StringComparison.OrdinalIgnoreCase)
         );
     }
-    else
-    {
-        // REGULAR INDIVIDUAL
-        //
-        // Only compare against other regular Individuals.
-        // Exclude Minor, Business, Trust representatives.
-        // Allow resend for the current claimant.
 
-        emailExists = PlaintiffPageModelDS.SignatureDetails.Any(x =>
-
-            (!x.ClaimantRepInfoID.HasValue ||
-             x.ClaimantRepInfoID.Value == 0) &&
-
-            x.ClaimantID != currentClaimantid &&
-
-            x.ClaimantType == currentPlaintiffType &&
-
-            !string.IsNullOrWhiteSpace(x.EmailSentDate) &&
-
-            string.Equals(
-                x.EmailID?.Trim(),
-                email,
-                StringComparison.OrdinalIgnoreCase)
-        );
-    }
+    // RepID == 0:
+    // Regular Individual.
+    // No cross-claimant duplicate check is needed.
+    // Same email can be used by different Individuals.
 
     if (emailExists)
     {
@@ -73,10 +48,10 @@ if (!string.IsNullOrWhiteSpace(ReleaseEmailObj?.EmailID))
 
         CustomEmailPopupErrorMessage =
             "A verification email has already been sent " +
-            "to this address for another recipient.";
+            "to another representative of this claimant.";
 
         return Page();
     }
 }
 
-// Continue your existing email sending logic.
+// Continue your existing sending logic.

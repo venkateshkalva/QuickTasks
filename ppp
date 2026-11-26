@@ -179,3 +179,19 @@ public class Program
 
     private sealed record GraphProfile(string? EmployeeId, string? GivenName, string? DisplayName);
 }
+
+
+{
+  "KeyVault": {
+    "VaultUri": "https://YOUR-VAULT.vault.azure.net/",
+    "Secrets": [
+      {
+        "Name": "",
+        "ConfigurationKey": "AzureAd:ClientSecret"
+      }
+    ]
+  },
+  "ProcessApi": {
+    "BaseUrl": "http://localhost:/api"
+  }
+}

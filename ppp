@@ -94,3 +94,88 @@ public class Program
         services.Configure<SSRSConfig>(config.GetRequiredSection("SSRS_Setting"));
         services.Configure<ConfigManagerweb>(config.GetRequiredSection("ConfigMgr"));
         services.Configure<BlobStorageSetting>(config.GetRequiredSection("blobStorageSettings"));
+
+        services.AddValidatorsFromAssemblyContaining<SettlementHistoryDataValidator>();
+        if (typeof(BillingHoursDataValidator).Assembly != typeof(SettlementHistoryDataValidator).Assembly)
+            services.AddValidatorsFromAssemblyContaining<BillingHoursDataValidator>();
+
+        var apiUri = new Uri(Required(config, "ProcessApi:BaseUrl"), UriKind.Absolute);
+        services.AddHttpClient<ProcessApiRequest>(client => client.BaseAddress = apiUri);
+        services.AddHttpClient("MicrosoftGraph", client =>
+            client.BaseAddress = new Uri("https://graph.microsoft.com/v1.0/"));
+
+        var hours = config.GetValue<int>("SessionTimeOut");
+        if (hours <= 0)
+            throw new InvalidOperationException("SessionTimeOut must be a positive number of hours.");
+
+        services.AddDistributedMemoryCache();
+        services.AddSession(options =>
+        {
+            options.IdleTimeout = TimeSpan.FromHours(hours);
+            options.Cookie.HttpOnly = true;
+            options.Cookie.IsEssential = true;
+        });
+
+        services.Configure<ForwardedHeadersOptions>(options =>
+        {
+            options.ForwardedHeaders = ForwardedHeaders.XForwardedProto;
+            if (config["ReverseProxy:KnownProxy"] is { Length: > 0 } proxy)
+                options.KnownProxies.Add(IPAddress.Parse(proxy));
+        });
+
+        services.AddAuthentication(options =>
+        {
+            options.DefaultScheme = CookieAuthenticationDefaults.AuthenticationScheme;
+            options.DefaultChallengeScheme = OpenIdConnectDefaults.AuthenticationScheme;
+        })
+        .AddCookie(options =>
+        {
+            options.AccessDeniedPath = "/";
+            options.ExpireTimeSpan = TimeSpan.FromHours(2);
+            options.SlidingExpiration = true;
+        })
+        .AddOpenIdConnect(options =>
+        {
+            config.GetRequiredSection("AzureAd").Bind(options);
+            options.SignInScheme = CookieAuthenticationDefaults.AuthenticationScheme;
+            options.ResponseType = OpenIdConnectResponseType.Code;
+            options.UsePkce = true;
+            options.GetClaimsFromUserInfoEndpoint = false;
+            options.Scope.Add("https://graph.microsoft.com/User.Read");
+            options.Events.OnTokenValidated = AddEmployeeClaimsAsync;
+        });
+    }
+
+    private static async Task AddEmployeeClaimsAsync(TokenValidatedContext context)
+    {
+        var token = context.TokenEndpointResponse?.AccessToken;
+        if (string.IsNullOrWhiteSpace(token) || context.Principal?.Identity is not ClaimsIdentity identity)
+        {
+            context.Fail("The sign-in response is missing the identity or Graph access token.");
+            return;
+        }
+
+        var factory = context.HttpContext.RequestServices.GetRequiredService<IHttpClientFactory>();
+        using var client = factory.CreateClient("MicrosoftGraph");
+        using var request = new HttpRequestMessage(HttpMethod.Get, "me?$select=employeeId,givenName,displayName");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+        var cancellation = context.HttpContext.RequestAborted;
+        using var response = await client.SendAsync(request, cancellation);
+        response.EnsureSuccessStatusCode();
+        var profile = await response.Content.ReadFromJsonAsync<GraphProfile>(cancellationToken: cancellation);
+        if (profile is null || string.IsNullOrWhiteSpace(profile.EmployeeId))
+        {
+            context.Fail("The signed-in account has no employee ID.");
+            return;
+        }
+
+        identity.AddClaim(new Claim("EmpID", profile.EmployeeId));
+        if (!string.IsNullOrWhiteSpace(profile.GivenName))
+            identity.AddClaim(new Claim("UserFirstN", profile.GivenName));
+        if (!string.IsNullOrWhiteSpace(profile.DisplayName))
+            identity.AddClaim(new Claim("fullName", profile.DisplayName));
+    }
+
+    private sealed record GraphProfile(string? EmployeeId, string? GivenName, string? DisplayName);
+}

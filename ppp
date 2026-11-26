@@ -1,0 +1,96 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Security.Claims;
+using Azure.Identity;
+using Azure.Security.KeyVault.Secrets;
+using FluentValidation;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+
+// Copy the using directives for your application types from Startup.cs.
+namespace BBS_web;
+
+public class Program
+{
+    public static async Task Main(string[] args)
+    {
+        var builder = WebApplication.CreateBuilder(args);
+        await LoadNamedSecretsAsync(builder.Configuration);
+        ConfigureServices(builder);
+
+        var app = builder.Build();
+        app.UseForwardedHeaders();
+        if (app.Environment.IsDevelopment())
+        {
+            app.UseDeveloperExceptionPage();
+        }
+        else
+        {
+            app.UseExceptionHandler("/Error/ErrorPage");
+            app.UseHsts();
+        }
+
+        app.UseHttpsRedirection();
+        app.UseStaticFiles();
+        app.UseRouting();
+        app.UseAuthentication();
+        app.UseAuthorization();
+        app.UseSession();
+        app.UseMiddleware<ExceptionMiddleware>();
+        app.UseMiddleware<CacheBustingMiddleware>();
+        app.MapControllerRoute("default", "{controller=Login}/{action=Login}/{id?}");
+        await app.RunAsync();
+    }
+
+    private static async Task LoadNamedSecretsAsync(ConfigurationManager config)
+    {
+        var vaultUri = new Uri(Required(config, "KeyVault:VaultUri"), UriKind.Absolute);
+        if (vaultUri.Scheme != Uri.UriSchemeHttps)
+            throw new InvalidOperationException("KeyVault:VaultUri must use HTTPS.");
+
+        // Use the deployment's existing Key Vault credential here if different.
+        var client = new SecretClient(vaultUri, new DefaultAzureCredential());
+        var values = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+
+        // Read mappings from app configuration. Each vault call fetches one named secret.
+        foreach (var mapping in config.GetRequiredSection("KeyVault:Secrets").GetChildren())
+        {
+            var name = Required(mapping, "Name");
+            var key = Required(mapping, "ConfigurationKey");
+            var response = await client.GetSecretAsync(name);
+            if (string.IsNullOrWhiteSpace(response.Value.Value))
+                throw new InvalidOperationException($"The secret for '{key}' is empty.");
+
+            values.Add(key, response.Value.Value);
+        }
+
+        if (values.Count == 0)
+            throw new InvalidOperationException("Configure at least one named Key Vault secret.");
+
+        config.AddInMemoryCollection(values);
+    }
+
+    private static string Required(IConfiguration config, string key) =>
+        config[key] is { } value && !string.IsNullOrWhiteSpace(value)
+            ? value
+            : throw new InvalidOperationException($"Missing configuration setting '{key}'.");
+
+    private static void ConfigureServices(WebApplicationBuilder builder)
+    {
+        var services = builder.Services;
+        var config = builder.Configuration;
+
+        services.AddControllersWithViews();
+        services.AddHttpContextAccessor();
+        services.AddAuthorization();
+        services.AddSingleton<ILoggerService, LoggerService>();
+        services.AddSingleton<CallWebApi>();
+        services.AddSingleton<CheckAD>();
+        services.AddTransient<CloudStorage>();
+        services.Configure<SettingsConfig>(config.GetRequiredSection("sysSettings"));
+        services.Configure<SSRSConfig>(config.GetRequiredSection("SSRS_Setting"));
+        services.Configure<ConfigManagerweb>(config.GetRequiredSection("ConfigMgr"));
+        services.Configure<BlobStorageSetting>(config.GetRequiredSection("blobStorageSettings"));

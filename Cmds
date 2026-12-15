@@ -6,3 +6,6 @@ AppDomain.CurrentDomain.BaseDirectory
 System.IO.File.Exists(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "System.Runtime.CompilerServices.Unsafe.dll"))
 System.Reflection.AssemblyName.GetAssemblyName(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "System.Runtime.CompilerServices.Unsafe.dll")).Version.ToString()
 AppDomain.CurrentDomain.SetupInformation.ConfigurationFile
+
+
+Update-Package System.Runtime.CompilerServices.Unsafe -Reinstall -IgnoreDependencies -ProjectName EatonPleadingGenDocGenerator

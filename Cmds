@@ -1,0 +1,2 @@
+Uninstall-Package Microsoft.Data.SqlClient.Extensions.Azure
+Uninstall-Package Microsoft.Data.SqlClient.Extensions.Abstractions
